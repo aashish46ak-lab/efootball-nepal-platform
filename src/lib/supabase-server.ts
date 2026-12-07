@@ -1,37 +1,52 @@
 import { createClient } from "@supabase/supabase-js";
 
-export function getSupabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+function resolveSupabaseUrl(): string {
+  const raw =
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.vitye_subapase_url ||
+    "";
+  return raw.trim().replace(/\/$/, "");
+}
 
-  if (!url || !serviceKey) {
-    throw new Error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment variables."
-    );
-  }
+function resolveAnonKey(): string {
+  const raw =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.vite_subapabe_publishable_key ||
+    "";
+  return raw.trim();
+}
 
-  return createClient(url, serviceKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  });
+function resolveServiceKey(): string {
+  const raw =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    resolveAnonKey();
+  return raw.trim();
 }
 
 export function getSupabasePublic() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = resolveSupabaseUrl();
+  const anonKey = resolveAnonKey();
 
   if (!url || !anonKey) {
-    throw new Error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY in environment variables."
-    );
+    throw new Error("Missing Supabase URL or Public Key in Vercel Environment Variables.");
   }
 
   return createClient(url, anonKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
+    auth: { persistSession: false },
+  });
+}
+
+export function getSupabaseAdmin() {
+  const url = resolveSupabaseUrl();
+  const serviceKey = resolveServiceKey();
+
+  if (!url || !serviceKey) {
+    throw new Error("Missing Supabase URL or Service Role Key in Vercel Environment Variables.");
+  }
+
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false },
   });
 }
