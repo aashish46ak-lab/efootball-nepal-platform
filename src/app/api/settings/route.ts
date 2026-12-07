@@ -1,89 +1,85 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { NextRequest, NextResponse } from "next/server";
+import { isAuthenticatedAdmin } from "@/lib/auth";
+import { getSupabaseAdmin, getSupabasePublic } from "@/lib/supabase-server";
 
-function getSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
-}
+export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const supabase = getSupabase();
-  if (!supabase) {
-    return NextResponse.json({
-      settings: {
-        id: 1,
-        org_name: 'eFootball NEPAL',
-        established_year: '2020',
-        logo_url: null,
-        socials: [],
-      },
-    });
-  }
-
-  const { data, error } = await supabase
-    .from('site_settings')
-    .select('*')
-    .eq('id', 1)
-    .maybeSingle();
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json({
-    settings: data || {
-      id: 1,
-      org_name: 'eFootball NEPAL',
-      established_year: '2020',
-      logo_url: null,
-      socials: [],
-    },
-  });
-}
-
-async function handleSave(req: NextRequest) {
   try {
-    const supabase = getSupabase();
-    if (!supabase) {
-      return NextResponse.json(
-        { error: 'Missing Supabase environment variables in Vercel.' },
-        { status: 500 }
-      );
-    }
-
-    const body = await req.json();
-    const payload = {
-      id: 1,
-      org_name: body.org_name ?? body.orgName ?? 'eFootball NEPAL',
-      established_year: body.established_year ?? body.establishedYear ?? '2020',
-      logo_url: body.logo_url !== undefined ? body.logo_url : body.logoUrl ?? null,
-      socials: Array.isArray(body.socials) ? body.socials : [],
-      updated_at: new Date().toISOString(),
-    };
-
+    const supabase = getSupabasePublic();
     const { data, error } = await supabase
-      .from('site_settings')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
+      .from("site_settings")
+      .select("*")
+      .eq("id", 1)
       .single();
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error || !data) {
+      return NextResponse.json({
+        settings: {
+          id: 1,
+          org_name: "eFootball Nepal",
+          logo_url: null,
+          social_links: [],
+        },
+      });
     }
 
     return NextResponse.json({ settings: data });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to save settings';
+  } catch {
+    return NextResponse.json({
+      settings: {
+        id: 1,
+        org_name: "eFootball Nepal",
+        logo_url: null,
+        social_links: [],
+      },
+    });
+  }
+}
+
+async function saveSettings(req: NextRequest) {
+  const admin = await isAuthenticatedAdmin();
+  if (!admin) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const supabase = getSupabaseAdmin();
+
+    const updatePayload: Record<string, unknown> = {
+      id: 1,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (body.org_name !== undefined) {
+      updatePayload.org_name = String(body.org_name).trim() || "eFootball Nepal";
+    }
+    if (body.logo_url !== undefined) {
+      updatePayload.logo_url = body.logo_url || null;
+    }
+    if (body.social_links !== undefined) {
+      updatePayload.social_links = Array.isArray(body.social_links) ? body.social_links : [];
+    }
+
+    const { data, error } = await supabase
+      .from("site_settings")
+      .upsert(updatePayload, { onConflict: "id" })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return NextResponse.json({ settings: data });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to save settings";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
-export async function POST(req: NextRequest) {
-  return handleSave(req);
+export async function PATCH(req: NextRequest) {
+  return saveSettings(req);
 }
 
-export async function PUT(req: NextRequest) {
-  return handleSave(req);
+export async function POST(req: NextRequest) {
+  return saveSettings(req);
 }
