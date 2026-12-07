@@ -6,7 +6,7 @@ export const ADMIN_COOKIE_NAME = "efn_admin_session";
 export function getAdminCredentials() {
   return {
     email: (process.env.ADMIN_EMAIL || "efootballnepal87@gmail.com").trim().toLowerCase(),
-    password: (process.env.ADMIN_PASSWORD || "efootballnepal87@gmail.com").trim(),
+    password: (process.env.ADMIN_PASSWORD || "Aashish4537").trim(),
   };
 }
 
