@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { put } from "@vercel/blob";
 import { isAuthenticatedAdmin } from "@/lib/auth";
-import { getSupabaseAdmin } from "@/lib/supabase-server";
 
 export async function POST(req: NextRequest) {
   try {
@@ -24,34 +24,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "File must be smaller than 6MB." }, { status: 400 });
     }
 
-    const supabase = getSupabaseAdmin();
-
-    // Auto-create storage bucket if not created yet
-    const { data: bucket } = await supabase.storage.getBucket("efootball-assets");
-    if (!bucket) {
-      await supabase.storage.createBucket("efootball-assets", { public: true });
+    if (!process.env.BLOB_READ_WRITE_TOKEN) {
+      return NextResponse.json(
+        {
+          error:
+            "BLOB_READ_WRITE_TOKEN is missing. Create a Blob store in Vercel and add the token to Environment Variables.",
+        },
+        { status: 500 }
+      );
     }
 
     const ext = file.name.split(".").pop()?.toLowerCase() || "png";
-    const filePath = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const pathname = `efootball/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const blob = await put(pathname, file, {
+      access: "public",
+      contentType: file.type || "image/png",
+      token: process.env.BLOB_READ_WRITE_TOKEN,
+    });
 
-    const { error: uploadError } = await supabase.storage
-      .from("efootball-assets")
-      .upload(filePath, buffer, {
-        contentType: file.type || "image/png",
-        upsert: true,
-      });
-
-    if (uploadError) throw uploadError;
-
-    const { data: publicUrlData } = supabase.storage
-      .from("efootball-assets")
-      .getPublicUrl(filePath);
-
-    return NextResponse.json({ url: publicUrlData.publicUrl });
+    return NextResponse.json({ url: blob.url });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "File upload failed";
     return NextResponse.json({ error: message }, { status: 500 });

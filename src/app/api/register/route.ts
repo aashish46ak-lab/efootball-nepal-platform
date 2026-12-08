@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabase-server";
+import { sql } from "@/lib/db";
 
 function extractClientIp(req: NextRequest): string {
   const forwardedFor = req.headers.get("x-forwarded-for");
@@ -27,31 +27,38 @@ export async function POST(req: NextRequest) {
     }
 
     const clientIp = extractClientIp(req);
-    const supabase = getSupabaseAdmin();
+    const db = sql();
 
-    const { data, error } = await supabase.rpc("register_player_with_ip", {
-      p_form_id: formId,
-      p_full_name: fullName,
-      p_ingame_name: ingameName,
-      p_email: body?.email ? String(body.email).trim() : null,
-      p_phone: body?.phone ? String(body.phone).trim() : null,
-      p_custom_answers: body?.custom_answers || {},
-      p_payment_choice: body?.payment_choice === "pay_now" ? "pay_now" : "pay_later",
-      p_transaction_id: body?.transaction_id ? String(body.transaction_id).trim() : null,
-      p_payment_screenshot_url: body?.payment_screenshot_url || null,
-      p_submitter_ip: clientIp,
-    });
+    const email = body?.email ? String(body.email).trim() : null;
+    const phone = body?.phone ? String(body.phone).trim() : null;
+    const customAnswers = body?.custom_answers || {};
+    const paymentChoice = body?.payment_choice === "pay_now" ? "pay_now" : "pay_later";
+    const transactionId = body?.transaction_id ? String(body.transaction_id).trim() : null;
+    const paymentScreenshotUrl = body?.payment_screenshot_url || null;
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
+    const rows = await db`
+      SELECT public.register_player_with_ip(
+        ${formId}::uuid,
+        ${fullName},
+        ${ingameName},
+        ${email},
+        ${phone},
+        ${JSON.stringify(customAnswers)}::jsonb,
+        ${paymentChoice},
+        ${transactionId},
+        ${paymentScreenshotUrl},
+        ${clientIp}
+      ) AS result
+    `;
+
+    const result = (rows[0] as { result: { id: string; registration_code: string } })?.result;
 
     return NextResponse.json({
       success: true,
-      registration_code: data?.registration_code,
+      registration_code: result?.registration_code,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Registration failed.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }
