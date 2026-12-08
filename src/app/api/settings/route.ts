@@ -1,19 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthenticatedAdmin } from "@/lib/auth";
-import { getSupabaseAdmin, getSupabasePublic } from "@/lib/supabase-server";
+import { sql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const supabase = getSupabasePublic();
-    const { data, error } = await supabase
-      .from("site_settings")
-      .select("*")
-      .eq("id", 1)
-      .single();
+    const db = sql();
+    const rows = await db`
+      SELECT id, org_name, logo_url, social_links
+      FROM site_settings
+      WHERE id = 1
+      LIMIT 1
+    `;
 
-    if (error || !data) {
+    if (!rows.length) {
       return NextResponse.json({
         settings: {
           id: 1,
@@ -24,7 +25,21 @@ export async function GET() {
       });
     }
 
-    return NextResponse.json({ settings: data });
+    const row = rows[0] as {
+      id: number;
+      org_name: string;
+      logo_url: string | null;
+      social_links: unknown;
+    };
+
+    return NextResponse.json({
+      settings: {
+        id: row.id,
+        org_name: row.org_name,
+        logo_url: row.logo_url,
+        social_links: Array.isArray(row.social_links) ? row.social_links : [],
+      },
+    });
   } catch {
     return NextResponse.json({
       settings: {
@@ -45,31 +60,62 @@ async function saveSettings(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const supabase = getSupabaseAdmin();
+    const db = sql();
 
-    const updatePayload: Record<string, unknown> = {
-      id: 1,
-      updated_at: new Date().toISOString(),
+    const current = await db`
+      SELECT org_name, logo_url, social_links FROM site_settings WHERE id = 1 LIMIT 1
+    `;
+    const cur = (current[0] || {
+      org_name: "eFootball Nepal",
+      logo_url: null,
+      social_links: [],
+    }) as {
+      org_name: string;
+      logo_url: string | null;
+      social_links: unknown;
     };
 
-    if (body.org_name !== undefined) {
-      updatePayload.org_name = String(body.org_name).trim() || "eFootball Nepal";
-    }
-    if (body.logo_url !== undefined) {
-      updatePayload.logo_url = body.logo_url || null;
-    }
-    if (body.social_links !== undefined) {
-      updatePayload.social_links = Array.isArray(body.social_links) ? body.social_links : [];
-    }
+    const orgName =
+      body.org_name !== undefined
+        ? String(body.org_name).trim() || "eFootball Nepal"
+        : cur.org_name;
+    const logoUrl =
+      body.logo_url !== undefined ? body.logo_url || null : cur.logo_url;
+    const socialLinks =
+      body.social_links !== undefined
+        ? Array.isArray(body.social_links)
+          ? body.social_links
+          : []
+        : Array.isArray(cur.social_links)
+          ? cur.social_links
+          : [];
 
-    const { data, error } = await supabase
-      .from("site_settings")
-      .upsert(updatePayload, { onConflict: "id" })
-      .select()
-      .single();
+    const rows = await db`
+      INSERT INTO site_settings (id, org_name, logo_url, social_links, updated_at)
+      VALUES (1, ${orgName}, ${logoUrl}, ${JSON.stringify(socialLinks)}::jsonb, now())
+      ON CONFLICT (id) DO UPDATE SET
+        org_name = EXCLUDED.org_name,
+        logo_url = EXCLUDED.logo_url,
+        social_links = EXCLUDED.social_links,
+        updated_at = now()
+      RETURNING id, org_name, logo_url, social_links
+    `;
 
-    if (error) throw error;
-    return NextResponse.json({ settings: data });
+    const row = rows[0] as {
+      id: number;
+      org_name: string;
+      logo_url: string | null;
+      social_links: unknown;
+    };
+
+    return NextResponse.json({
+      settings: {
+        id: row.id,
+        org_name: row.org_name,
+        logo_url: row.logo_url,
+        social_links: Array.isArray(row.social_links) ? row.social_links : [],
+      },
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to save settings";
     return NextResponse.json({ error: message }, { status: 500 });
