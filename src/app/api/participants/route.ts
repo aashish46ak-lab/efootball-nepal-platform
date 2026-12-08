@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthenticatedAdmin } from "@/lib/auth";
-import { getSupabaseAdmin, getSupabasePublic } from "@/lib/supabase-server";
+import { sql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -9,39 +9,43 @@ export async function GET(req: NextRequest) {
   const admin = await isAuthenticatedAdmin();
 
   try {
+    const db = sql();
+
     if (admin) {
-      const supabase = getSupabaseAdmin();
-      let query = supabase
-        .from("tournament_participants")
-        .select("*")
-        .order("created_at", { ascending: true });
-
-      if (formId) query = query.eq("form_id", formId);
-      const { data, error } = await query;
-      if (error) throw error;
-      return NextResponse.json({ participants: data || [] });
-    } else {
-      const supabase = getSupabasePublic();
-      // Public viewers never receive submitter_ip or private payment screenshots
-      let query = supabase
-        .from("tournament_participants")
-        .select(
-          "id, form_id, registration_code, full_name, ingame_name, custom_answers, payment_choice, payment_status, created_at"
-        )
-        .order("created_at", { ascending: true });
-
-      if (formId) query = query.eq("form_id", formId);
-      const { data, error } = await query;
-      if (error) throw error;
+      const data = formId
+        ? await db`
+            SELECT * FROM tournament_participants
+            WHERE form_id = ${formId}::uuid
+            ORDER BY created_at ASC
+          `
+        : await db`
+            SELECT * FROM tournament_participants
+            ORDER BY created_at ASC
+          `;
       return NextResponse.json({ participants: data || [] });
     }
+
+    const data = formId
+      ? await db`
+          SELECT id, form_id, registration_code, full_name, ingame_name,
+                 custom_answers, payment_choice, payment_status, created_at
+          FROM tournament_participants
+          WHERE form_id = ${formId}::uuid
+          ORDER BY created_at ASC
+        `
+      : await db`
+          SELECT id, form_id, registration_code, full_name, ingame_name,
+                 custom_answers, payment_choice, payment_status, created_at
+          FROM tournament_participants
+          ORDER BY created_at ASC
+        `;
+    return NextResponse.json({ participants: data || [] });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to fetch participants";
     return NextResponse.json({ error: message, participants: [] }, { status: 500 });
   }
 }
 
-// Manual Player Addition by Admin
 export async function POST(req: NextRequest) {
   const admin = await isAuthenticatedAdmin();
   if (!admin) {
@@ -61,35 +65,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const supabase = getSupabaseAdmin();
-    const { count } = await supabase
-      .from("tournament_participants")
-      .select("*", { count: "exact", head: true })
-      .eq("form_id", formId);
-
-    const regCode = `EFN-${new Date().getFullYear()}-${String((count || 0) + 1).padStart(4, "0")}`;
+    const db = sql();
+    const countRows = await db`
+      SELECT COUNT(*)::int AS c FROM tournament_participants WHERE form_id = ${formId}::uuid
+    `;
+    const count = (countRows[0] as { c: number })?.c || 0;
+    const regCode = `EFN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
     const manualIpTag = `admin-manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-    const { data, error } = await supabase
-      .from("tournament_participants")
-      .insert({
-        form_id: formId,
-        registration_code: regCode,
-        full_name: fullName,
-        ingame_name: ingameName,
-        email: body?.email ? String(body.email).trim() : null,
-        phone: body?.phone ? String(body.phone).trim() : null,
-        custom_answers: body?.custom_answers || {},
-        payment_choice: body?.payment_status === "paid" ? "pay_now" : "pay_later",
-        payment_status: body?.payment_status === "paid" ? "paid" : "unpaid",
-        submitter_ip: manualIpTag,
-        added_by_admin: true,
-      })
-      .select()
-      .single();
+    const email = body?.email ? String(body.email).trim() : null;
+    const phone = body?.phone ? String(body.phone).trim() : null;
+    const customAnswers = body?.custom_answers || {};
+    const paymentStatus = body?.payment_status === "paid" ? "paid" : "unpaid";
+    const paymentChoice = paymentStatus === "paid" ? "pay_now" : "pay_later";
 
-    if (error) throw error;
-    return NextResponse.json({ participant: data });
+    const rows = await db`
+      INSERT INTO tournament_participants (
+        form_id, registration_code, full_name, ingame_name, email, phone,
+        custom_answers, payment_choice, payment_status, submitter_ip, added_by_admin
+      ) VALUES (
+        ${formId}::uuid,
+        ${regCode},
+        ${fullName},
+        ${ingameName},
+        ${email},
+        ${phone},
+        ${JSON.stringify(customAnswers)}::jsonb,
+        ${paymentChoice},
+        ${paymentStatus},
+        ${manualIpTag},
+        true
+      )
+      RETURNING *
+    `;
+
+    return NextResponse.json({ participant: rows[0] });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to add player";
     return NextResponse.json({ error: message }, { status: 500 });
