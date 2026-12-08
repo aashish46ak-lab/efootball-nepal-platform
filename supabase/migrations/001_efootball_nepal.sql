@@ -1,6 +1,6 @@
 -- ============================================================================
--- eFootball Nepal — Complete Single-Organization Tournament Platform Schema
--- Run this entire file once in Supabase SQL Editor.
+-- eFootball Nepal — Neon Postgres Schema
+-- Run this entire file once in the Neon SQL Editor (or psql).
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -81,7 +81,6 @@ DECLARE
   v_code TEXT;
   v_new_id UUID;
 BEGIN
-  -- Lock form row to prevent race-condition oversubscription
   SELECT * INTO v_form
   FROM public.tournament_forms
   WHERE id = p_form_id
@@ -95,7 +94,6 @@ BEGIN
     RAISE EXCEPTION 'Registration for this tournament has ended.';
   END IF;
 
-  -- Check 1 submission per IP address for this tournament
   IF EXISTS (
     SELECT 1 FROM public.tournament_participants
     WHERE form_id = p_form_id AND submitter_ip = p_submitter_ip
@@ -103,7 +101,6 @@ BEGIN
     RAISE EXCEPTION 'You have already registered for this tournament from this IP address.';
   END IF;
 
-  -- Check maximum slot limit if configured
   SELECT COUNT(*) INTO v_count
   FROM public.tournament_participants
   WHERE form_id = p_form_id;
@@ -146,7 +143,6 @@ BEGIN
   )
   RETURNING id INTO v_new_id;
 
-  -- Automatically close registration if capacity was just filled
   IF v_form.max_slots IS NOT NULL AND (v_count + 1) >= v_form.max_slots THEN
     UPDATE public.tournament_forms SET status = 'ended', updated_at = now() WHERE id = p_form_id;
   END IF;
@@ -157,47 +153,3 @@ BEGIN
   );
 END;
 $$;
-
-GRANT EXECUTE ON FUNCTION public.register_player_with_ip TO anon, authenticated, service_role;
-
--- 5. Enable Row Level Security (RLS)
-ALTER TABLE public.site_settings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tournament_forms ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tournament_participants ENABLE ROW LEVEL SECURITY;
-
--- Public Read Policies
-DROP POLICY IF EXISTS "Public read site settings" ON public.site_settings;
-CREATE POLICY "Public read site settings"
-ON public.site_settings FOR SELECT
-USING (true);
-
-DROP POLICY IF EXISTS "Public read active forms" ON public.tournament_forms;
-CREATE POLICY "Public read active forms"
-ON public.tournament_forms FOR SELECT
-USING (status = 'active');
-
-DROP POLICY IF EXISTS "Public read active form participants" ON public.tournament_participants;
-CREATE POLICY "Public read active form participants"
-ON public.tournament_participants FOR SELECT
-USING (
-  EXISTS (
-    SELECT 1 FROM public.tournament_forms f
-    WHERE f.id = tournament_participants.form_id
-      AND f.status = 'active'
-  )
-);
-
--- 6. Storage Buckets for Tournament Banners, Payment QR Codes, Custom Logo & Player Proofs
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('efootball-assets', 'efootball-assets', true)
-ON CONFLICT (id) DO NOTHING;
-
-DROP POLICY IF EXISTS "Public read efootball assets" ON storage.objects;
-CREATE POLICY "Public read efootball assets"
-ON storage.objects FOR SELECT
-USING (bucket_id = 'efootball-assets');
-
-DROP POLICY IF EXISTS "Public upload player proofs" ON storage.objects;
-CREATE POLICY "Public upload player proofs"
-ON storage.objects FOR INSERT
-WITH CHECK (bucket_id = 'efootball-assets');
